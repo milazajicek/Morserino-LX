@@ -67,7 +67,7 @@ jobs:
           fi
           printf 'Base: %s\nUpstream: %s (%s)\nSource: %s\n' "$base" "$tag" "$upstream" "$candidate" > "$RUNNER_TEMP/lx-release/build-info.txt"
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         if: steps.merge.outputs.build == 'true'
         with:
           python-version: '3.11'
@@ -91,7 +91,7 @@ jobs:
           cd "$RUNNER_TEMP/lx-release"
           sha256sum Morserino-LX-Classic-OLED.bin > SHA256SUMS.txt
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: steps.merge.outputs.build == 'true'
         with:
           name: lx-tested-candidate
@@ -109,7 +109,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: lx-tested-candidate
           path: ${{ runner.temp }}/lx-release

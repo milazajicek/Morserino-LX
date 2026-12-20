@@ -49,13 +49,13 @@ jobs:
       - name: Check the FAQ and protocol PDFs match their sources
         run: python3 Documentation/check_doc_pdfs.py --check
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: |
             ~/.cache/pip
             ~/.platformio/.cache
           key: ${{ runner.os }}-pio
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
       - name: Install PlatformIO Core
@@ -83,13 +83,13 @@ jobs:
         # place and matches what developers run locally.
         run: pio run -d Software/src -e heltec_wifi_lora_32_V2 -e pocketwroom
       - name: Store Classic firmware (experimental)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: cw-logic-classic
           path: Software/src/.pio/build/heltec_wifi_lora_32_V2/firmware.bin
           if-no-files-found: error
       - name: Store Pocket firmware (experimental)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: cw-logic-pocket
           path: Software/src/.pio/build/pocketwroom/firmware.bin
