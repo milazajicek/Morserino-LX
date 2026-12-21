@@ -1,0 +1,158 @@
+name: LX upstream sync and OLED build
+
+# Fork-only workflow. Schedule runs on the repository's default branch.
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lx-sync
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'milazajicek/Morserino-LX' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.merge.outputs.build }}
+      base: ${{ steps.merge.outputs.base }}
+      candidate: ${{ steps.merge.outputs.candidate }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Merge latest stable upstream release
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="$(git rev-parse HEAD)"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          # /releases/latest excludes drafts and prereleases.
+          tag="$(gh api repos/oe1wkl/Morserino-32/releases/latest --jq .tag_name)"
+          git check-ref-format "refs/tags/$tag"
+          git fetch --no-tags https://github.com/oe1wkl/Morserino-32.git "refs/tags/$tag"
+          upstream="$(git rev-parse FETCH_HEAD^{commit})"
+          echo "Latest upstream stable: $tag ($upstream)"
+          if git merge-base --is-ancestor "$upstream" "$base"; then
+            if [[ "$EVENT" == schedule ]] && gh release view "LX-${base:0:12}" >/dev/null 2>&1; then
+              echo "build=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          else
+            git config user.name "Morserino LX automation"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            # On any conflict the job fails and the current fork remains untouched.
+            git merge --no-ff --no-commit "$upstream"
+            # Keep our fork-specific workflow files. Workflow code is never
+            # silently imported from upstream into the publishing automation.
+            git restore --source="$base" --staged --worktree -- .github/workflows
+            git commit -m "Sync upstream stable $tag"
+          fi
+          candidate="$(git rev-parse HEAD)"
+          echo "candidate=$candidate" >> "$GITHUB_OUTPUT"
+          echo "build=true" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/lx-release"
+          if [[ "$base" != "$candidate" ]]; then
+            git bundle create "$RUNNER_TEMP/lx-release/source.bundle" HEAD "^$base"
+          fi
+          printf 'Base: %s\nUpstream: %s (%s)\nSource: %s\n' "$base" "$tag" "$upstream" "$candidate" > "$RUNNER_TEMP/lx-release/build-info.txt"
+
+      - uses: actions/setup-python@v6
+        if: steps.merge.outputs.build == 'true'
+        with:
+          python-version: '3.11'
+
+      - name: Install PlatformIO
+        if: steps.merge.outputs.build == 'true'
+        run: python3 -m pip install platformio==6.2.0
+
+      - name: Test CW Logic and check menus
+        if: steps.merge.outputs.build == 'true'
+        run: |
+          g++ -std=c++11 -O2 -Wall -Wextra -Werror devdocs/cw-logic/test_logic.cpp -o /tmp/cwlogic-test
+          /tmp/cwlogic-test
+          python3 Software/tests/menu_ring/check_menu_ring.py
+
+      - name: Build Classic OLED and verify Pocket compatibility
+        if: steps.merge.outputs.build == 'true'
+        run: |
+          pio run -d Software/src -e heltec_wifi_lora_32_V2 -e pocketwroom
+          cp Software/src/.pio/build/heltec_wifi_lora_32_V2/firmware.bin "$RUNNER_TEMP/lx-release/Morserino-LX-Classic-OLED.bin"
+          cd "$RUNNER_TEMP/lx-release"
+          sha256sum Morserino-LX-Classic-OLED.bin > SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v6
+        if: steps.merge.outputs.build == 'true'
+        with:
+          name: lx-tested-candidate
+          path: ${{ runner.temp }}/lx-release/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: needs.build.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: lx-tested-candidate
+          path: ${{ runner.temp }}/lx-release
+
+      - name: Publish only the exact tested source and binary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ needs.build.outputs.base }}
+          CANDIDATE: ${{ needs.build.outputs.candidate }}
+          TARGET_BRANCH: ${{ github.event.repository.default_branch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          git fetch origin "$TARGET_BRANCH"
+          current="$(git rev-parse FETCH_HEAD)"
+          if [[ "$current" != "$BASE" && "$current" != "$CANDIDATE" ]]; then
+            echo "::error::Default branch changed during build; rerun LX sync."
+            exit 1
+          fi
+          cd "$RUNNER_TEMP/lx-release"
+          sha256sum -c SHA256SUMS.txt
+          cd "$GITHUB_WORKSPACE"
+          if [[ "$BASE" != "$CANDIDATE" ]]; then
+            git fetch "$RUNNER_TEMP/lx-release/source.bundle" HEAD
+            [[ "$(git rev-parse FETCH_HEAD)" == "$CANDIDATE" ]]
+            git merge-base --is-ancestor "$BASE" "$CANDIDATE"
+            # A normal fast-forward only; never overwrite another user's push.
+            if [[ "$current" != "$CANDIDATE" ]]; then
+              git push origin "$CANDIDATE:refs/heads/$TARGET_BRANCH"
+            fi
+          fi
+          # Tag name is distinct from upstream releases. No force or overwrite.
+          tag="LX-${CANDIDATE:0:12}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists: $tag"
+            exit 0
+          fi
+          # Use a prerelease until real-device verification is complete.
+          cat "$RUNNER_TEMP/lx-release/build-info.txt" > "$RUNNER_TEMP/lx-notes.txt"
+          printf '\nAutomated build for the original OLED M32 (Heltec WiFi LoRa 32 V2). Host tests and compilation passed. Physical device test not yet verified.\n' >> "$RUNNER_TEMP/lx-notes.txt"
+          gh release create "$tag" --target "$CANDIDATE" --prerelease \
+            --title "Morserino-LX $tag (Classic OLED)" --notes-file "$RUNNER_TEMP/lx-notes.txt" \
+            "$RUNNER_TEMP/lx-release/Morserino-LX-Classic-OLED.bin" \
+            "$RUNNER_TEMP/lx-release/SHA256SUMS.txt" \
+            "$RUNNER_TEMP/lx-release/build-info.txt"

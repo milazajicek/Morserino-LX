@@ -1,6 +1,6 @@
 name: PlatformIO CI
 
-on: [push]
+on: [push, workflow_dispatch]
 
 jobs:
   build:
@@ -49,13 +49,13 @@ jobs:
       - name: Check the FAQ and protocol PDFs match their sources
         run: python3 Documentation/check_doc_pdfs.py --check
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: |
             ~/.cache/pip
             ~/.platformio/.cache
           key: ${{ runner.os }}-pio
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
       - name: Install PlatformIO Core
@@ -70,10 +70,27 @@ jobs:
       - name: Check the menu rings are closed in every environment
         run: python3 Software/tests/menu_ring/check_menu_ring.py
 
+      - name: Test CW Logic scoring and practice weights
+        run: |
+          g++ -std=c++11 -O2 -Wall -Wextra -Werror devdocs/cw-logic/test_logic.cpp -o /tmp/cwlogic-test
+          /tmp/cwlogic-test
+
       - name: Build PlatformIO
         # Use `pio run -d <project_dir>` rather than `pio ci`. `pio ci`
         # copies sources to a temporary directory and builds there, which
         # breaks `extra_scripts` paths that reference files in the real
         # project tree (the script isn't copied). `pio run` builds in
         # place and matches what developers run locally.
-        run: pio run -d Software/src -e heltec_wifi_lora_32_V2
+        run: pio run -d Software/src -e heltec_wifi_lora_32_V2 -e pocketwroom
+      - name: Store Classic firmware (experimental)
+        uses: actions/upload-artifact@v6
+        with:
+          name: cw-logic-classic
+          path: Software/src/.pio/build/heltec_wifi_lora_32_V2/firmware.bin
+          if-no-files-found: error
+      - name: Store Pocket firmware (experimental)
+        uses: actions/upload-artifact@v6
+        with:
+          name: cw-logic-pocket
+          path: Software/src/.pio/build/pocketwroom/firmware.bin
+          if-no-files-found: error

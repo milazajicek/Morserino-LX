@@ -410,6 +410,9 @@ const uint8_t menuN = 46
 #endif
     + 2    // Prefixes in CW Generator and Echo Trainer
     + 4    // Random QSO in CW Generator, and its SOTA/POTA, Standard and Contest
+#ifdef CONFIG_CW_LOGIC
+    + 2    // CW Logic and CW Logic RX
+#endif
     ;
 
 enum menuNo
@@ -471,9 +474,16 @@ enum menuNo
         , _genQsoSotaPota   //   "SOTA/POTA"
         , _genQsoStandard   //   "Standard"
         , _genQsoContest    //   "Contest"
+#ifdef CONFIG_CW_LOGIC
+        , _cwLogic, _cwLogicRx  // appended to preserve existing persistent menu indices
+#endif
    };
 // menuText[] and menuNav[] are sized by menuN, and a missing initializer there compiles silently
+#ifdef CONFIG_CW_LOGIC
+static_assert(_cwLogicRx + 1 == menuN, "menuN must count every menuNo entry");
+#else
 static_assert(_genQsoContest + 1 == menuN, "menuN must count every menuNo entry - update the sum above");
+#endif
 
 enum loops
   { active_loop, menu_loop, preferences_loop

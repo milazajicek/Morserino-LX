@@ -13,6 +13,7 @@
  *****************************************************************************************************************************/
 
 #include "MorseMenu.h"
+#include "MorseLogic.h"
 #include "MorseOutput.h"
 #include "MorseDecoder.h"
 #include "MorseJSON.h"
@@ -185,6 +186,9 @@ const char* const menuText[menuN]  = {
   ,   "SOTA/POTA"     // _genQsoSotaPota  (the QSO Bot's three types, in the QSO Bot's order)
   ,   "Standard"      // _genQsoStandard
   ,   "Contest"       // _genQsoContest
+#ifdef CONFIG_CW_LOGIC
+  , "CW Logic", "CW Logic RX"
+#endif
   } ;
 
 enum navi {naviLevel, naviLeft, naviRight, naviUp, naviDown };
@@ -261,14 +265,22 @@ const uint8_t menuNav [menuN] [5] = {                   // { level, left, right,
   {1,_echoPrefixes,_echoPlayer,_echo,0},                // 14 echo mixed  -e (left <- Prefixes)
   {1,_echoMixed,_echoPractice,_echo,0},                  // 15 echo player  -e (right -> Practice Set)
   {0,_echo,_trx,_dummy,_kochSel},                       // 16 koch
-  {1,_kochEcho,_kochLearn,_koch,0},                     // 17 koch select  -e!!?
+#ifdef CONFIG_CW_LOGIC
+  {1,_cwLogicRx,_kochLearn,_koch,0},
+#else
+  {1,_kochEcho,_kochLearn,_koch,0},
+#endif
   {1,_kochSel,_kochPreview,_koch,0},                    // 18 koch learn new (right -> Preview Char, appended below)
   {1,_kochPreview,_kochEcho,_koch,_kochGenRand},        // 19 koch gen (left <- Preview Char, appended below)
   {2,_kochGenMixed,_kochGenAbb,_kochGen,0},             // 20 koch gen random  -e
   {2,_kochGenRand,_kochGenWords,_kochGen,0},            // 21 koch gen abb  -e
   {2,_kochGenAbb,_kochGenMixed,_kochGen,0},             // 22 koch gen words  -e
   {2,_kochGenWords,_kochGenRand,_kochGen,0},            // 23 koch gen mixed  -e
-  {1,_kochGen,_kochSel,_koch,_kochEchoRand},            // 24 koch echo
+#ifdef CONFIG_CW_LOGIC
+  {1,_kochGen,_cwLogic,_koch,_kochEchoRand},
+#else
+  {1,_kochGen,_kochSel,_koch,_kochEchoRand},
+#endif
   {2,_kochEchoAdaptive,_kochEchoAbb,_kochEcho,0},       // 25 koch echo random  -e
   {2,_kochEchoRand,_kochEchoWords,_kochEcho,0},         // 26 koch echo abb  -e
   {2,_kochEchoAbb,_kochEchoMixed,_kochEcho,0},          // 27 koch echo words  -e
@@ -372,6 +384,10 @@ const uint8_t menuNav [menuN] [5] = {                   // { level, left, right,
   , {2,_genQsoContest,_genQsoStandard,_genQso,0}         //   SOTA/POTA
   , {2,_genQsoSotaPota,_genQsoContest,_genQso,0}         //   Standard
   , {2,_genQsoStandard,_genQsoSotaPota,_genQso,0}        //   Contest
+#ifdef CONFIG_CW_LOGIC
+  , {1,_kochEcho,_cwLogicRx,_koch,0}
+  , {1,_cwLogic,_kochSel,_koch,0}
+#endif
 };
 
 //String MorseMenu::cmdPath;   // used to create string for json
@@ -1098,6 +1114,17 @@ boolean MorseMenu::menuExec() {       // return true if we should  leave menu af
                 executeNow = false;
                 return true;
                 break;
+#ifdef CONFIG_CW_LOGIC
+      case _cwLogic:
+      case _cwLogicRx:
+                MorsePreferences::setCurrentOptions(MorsePreferences::kochEchoOptions,
+                                                    MorsePreferences::kochEchoOptionsSize);
+                morseState = morseGame;  // local sidetone only; never key an external rig
+                MorseLogic::run(MorsePreferences::menuPtr == _cwLogicRx);
+                executeNow = false;
+                m32state = menu_loop;
+                return false;
+#endif
       case  _kochSel: // Koch Select
                 MorsePreferences::displayKeyerPreferencesMenu(posKochFilter);
                 MorsePreferences::adjustKeyerPreference(posKochFilter);
@@ -1570,6 +1597,10 @@ boolean MorseMenu::isRemotelyExecutable(uint8_t ptr) {
 #endif
 #ifdef REMOTE_WINKEYER
       case _remoteWinKeyer:   // the same
+#endif
+#ifdef CONFIG_CW_LOGIC
+      case _cwLogic:
+      case _cwLogicRx:        // local interactive puzzle, like the games
 #endif
       case _kochPreview:      // its picker (selectKochPreviewChar()) has no remote-selection path
                               // (unlike selectFilePart()'s remoteFilePartSelect) - a protocol client
